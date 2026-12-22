@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>The Keeper's Room — Escape Room</title>
+<style>
+html,body{margin:0;background:#10151d;overflow:hidden;font-family:Georgia,serif}
+#wrap{position:relative;width:1280px;height:860px;margin:0 auto}
+canvas{display:block;cursor:pointer}
+#hud{position:absolute;inset:0;pointer-events:none;color:#f3e9d2}
+.panel{position:absolute;background:rgba(20,16,10,.62);border:1px solid rgba(230,200,140,.55);border-radius:8px;padding:8px 14px}
+#title{left:18px;top:14px;font-size:25px;letter-spacing:2px}
+#title small{display:block;font-size:13px;letter-spacing:0;color:#cdbb96;margin-top:3px}
+#stats{right:18px;top:14px;text-align:right;font-size:19px;line-height:1.55}
+#stats b{color:#ffd76a}
+#msg{position:absolute;left:50%;top:104px;transform:translateX(-50%);font-size:24px;color:#ffe9b0;text-shadow:0 2px 4px #000;text-align:center;white-space:nowrap}
+#inv{left:50%;bottom:16px;transform:translateX(-50%);display:flex;gap:10px;align-items:center;font-size:16px}
+.slot{width:74px;height:56px;border:1px dashed rgba(230,200,140,.6);border-radius:8px;display:flex;flex-direction:column;align-items:center;justify-content:center;background:rgba(0,0,0,.35);font-size:12px;color:#e8d9b8}
+.slot .ic{font-size:24px;line-height:1}
+.slot.sel{border:2px solid #ffd76a;background:rgba(120,90,20,.45)}
+#help{left:18px;bottom:16px;font-size:14px;line-height:1.6;color:#d8c9a6}
+</style></head><body>
+<div id="wrap"><canvas id="cv" width="1280" height="860"></canvas>
+<div id="hud">
+<div class="panel" id="title">THE KEEPER'S ROOM<small>The lighthouse keeper is locked in. Escape before the lamp dies.</small></div>
+<div class="panel" id="stats">TIME <b id="tm">0:00</b><br>CLUES <b id="cl">0 / 4</b><br>LOCKS <b id="lk">3</b></div>
+<div id="msg"></div>
+<div class="panel" id="help">Click objects to explore<br>Select an item, then click where to use it<br>H — hint &nbsp; R — restart</div>
+<div class="panel" id="inv"></div>
+</div></div>
+<script>
+"use strict";
+// The Keeper's Room: original one-room escape game, four-step puzzle chain.
+// Matches -> lamp -> moon books -> crank bucket key -> tide keypad -> door.
+const cv=document.getElementById('cv'),ctx=cv.getContext('2d');
+const W=1280,H=860;
+const SHOT=new URLSearchParams(location.search).get('shot')||'';
+const S={};let time=0,msg='',msgUntil=0,sel=null,won=false;
+const items=[];
+function reset(){Object.assign(S,{match:false,lamp:false,books:0,compartment:false,
+ crank:false,bucket:false,key:false,padlock:false,code:'',door:false,
+ tideRead:false,moonRead:false});items.length=0;sel=null;won=false;time=0;
+ show('The door is locked. Search the room.',3.5);}
+function show(t,s){msg=t;msgUntil=time+(s||2.6);}
+function clues(){return (S.lamp?1:0)+(S.compartment?1:0)+(S.key?1:0)+(S.door?1:0);}
+function locks(){return 3-((S.padlock?1:0)+(S.door?1:0)+(S.compartment?1:0));}
+function give(id,icon,label){if(!items.find(i=>i.id===id))items.push({id,icon,label});}
+function take(id){const i=items.findIndex(x=>x.id===id);if(i>=0)items.splice(i,1);if(sel===id)sel=null;}
+const zones=[
+ [120,300,120,300,'coat'],[300,470,190,60,'desk'],[345,390,90,90,'lamp'],
+ [560,240,230,320,'shelf'],[850,180,200,240,'window'],[1090,240,150,420,'door'],
+ [1090,470,70,110,'keypad'],[470,150,170,120,'moon'],[820,470,150,110,'tide'],
+ [640,560,120,60,'compartment']];
+function click(id){
+ if(won)return;
+ if(id==='coat'&&!S.match){S.match=true;give('match','🔥','Matches');
+  show('Matches in the coat pocket!');}
+ else if(id==='coat')show('Nothing else in the pockets.');
+ else if(id==='lamp'&&!S.lamp){
+  if(sel==='match'){S.lamp=true;take('match');
+   show('The oil lamp flares up — now you can read the charts.');}
+  else show('An unlit oil lamp. It needs a flame.');}
+ else if(id==='lamp')show('The lamp burns steady and warm.');
+ else if(id==='moon'){if(!S.lamp)show('Too dark to read the moon chart.');
+  else{S.moonRead=true;show('Moon chart: crescent, half, full, gibbous — pull the books in that order.');}}
+ else if(id==='tide'){if(!S.lamp)show('Too dark to read the tide table.');
+  else{S.tideRead=true;show('Tide table: high water at 4:17 — the keeper circles 417.');}}
+ else if(id==='shelf'){
+  if(!S.lamp)show('Four dusty books. Too dark to see their spines.');
+  else if(S.compartment)show('The hidden compartment stands open.');
+  else{const order=['crescent','half','full','gibbous'];
+   const book=order[S.books];
+   S.books++;show('You pull the '+book+' book… ('+S.books+'/4)');
+   if(S.books===4){S.compartment=true;give('crank','⚙️','Crank');
+    show('A compartment clicks open — a crank handle inside!');}}}
+ else if(id==='compartment')show(S.compartment?'Empty now.':'A seam in the wall panel…');
+ else if(id==='window'){
+  if(S.bucket&&!S.key){S.key=true;give('key','🗝️','Iron key');
+   show('An iron key in the bucket!');}
+  else if(S.bucket)show('The bucket hangs empty now.');
+  else if(sel==='crank'){S.crank=true;S.bucket=true;take('crank');
+   show('The crank turns — a bucket rises outside the window!');}
+  else show('A rope and pulley outside. The winch socket is empty.');}
+ else if(id==='keypad'){
+  if(S.door)show('The keypad glows green: 417.');
+  else if(!S.tideRead)show('A 3-digit keypad. You need the code first.');
+  else{S.code+='417';S.door=true;show('Beep… 417 accepted! One lock to go.');}}
+ else if(id==='door'){
+  if(S.padlock&&S.door){won=true;show('You step out into the dawn. The lamp is safe!',999);}
+  else if(sel==='key'&&!S.padlock){S.padlock=true;take('key');
+   show('The iron key turns — padlock open! '+(S.door?'Now the door…':'The keypad still glows red.'));}
+  else show('Locked: a padlock and a keypad both bar the door.');}
+ else if(id==='desk')show('Logbook, cold tea, a pencil worn to a stub.');
+ draw();}
+cv.addEventListener('click',e=>{const r=cv.getBoundingClientRect();
+ const x=(e.clientX-r.left)*W/r.width,y=(e.clientY-r.top)*H/r.height;
+ for(const z of zones)if(x>=z[0]&&x<=z[0]+z[2]&&y>=z[1]&&y<=z[1]+z[3]){click(z[4]);return;}});
+addEventListener('keydown',e=>{const k=e.key.toLowerCase();
+ if(k==='r')reset();
+ if(k==='h'){show(!S.match?'Hint: search the coat.':!S.lamp?'Hint: light the lamp.':
+  !S.compartment?'Hint: read the moon chart, then the books.':
+  !S.key?'Hint: use the crank at the window.':
+  !S.padlock?'Hint: the key fits the padlock.':
+  !S.door?'Hint: read the tide table for the code.':'Hint: open the door.',3.5);}
+ draw();});
+function rr(x,y,w,h,r){ctx.beginPath();ctx.roundRect(x,y,w,h,r);}
+function drawRoom(){
+ const wall=ctx.createLinearGradient(0,0,0,700);
+ wall.addColorStop(0,S.lamp?'#5d4a33':'#2c2a33');wall.addColorStop(1,S.lamp?'#7a5f3d':'#3a3742');
+ ctx.fillStyle=wall;ctx.fillRect(0,0,W,700);
+ ctx.fillStyle=S.lamp?'#4a3520':'#232028';ctx.fillRect(0,700,W,160);
+ ctx.strokeStyle='rgba(0,0,0,.35)';ctx.lineWidth=2;
+ for(let i=0;i<9;i++){ctx.beginPath();ctx.moveTo(0,706+i*18);ctx.lineTo(W,706+i*18);ctx.stroke();}
+ for(let i=0;i<12;i++){ctx.beginPath();ctx.moveTo(i*120,700);ctx.lineTo(i*120-60,860);ctx.stroke();}
+ ctx.fillStyle='#6e2f2a';ctx.beginPath();ctx.ellipse(640,780,330,52,0,0,7);ctx.fill();
+ ctx.strokeStyle='#c8a24a';ctx.lineWidth=3;ctx.beginPath();ctx.ellipse(640,780,300,42,0,0,7);ctx.stroke();
+ if(S.lamp){const g=ctx.createRadialGradient(390,430,20,390,430,520);
+  g.addColorStop(0,'rgba(255,205,110,.5)');g.addColorStop(1,'rgba(255,205,110,0)');
+  ctx.fillStyle=g;ctx.fillRect(0,0,W,H);}}
+function drawCoat(){ctx.fillStyle='#33475e';rr(140,320,84,240,18);ctx.fill();
+ ctx.fillStyle='#26374a';rr(150,470,64,60,8);ctx.fill();
+ ctx.strokeStyle='#c8a24a';ctx.lineWidth=3;ctx.beginPath();
+ ctx.moveTo(182,300);ctx.lineTo(182,322);ctx.stroke();
+ ctx.fillStyle='#e8d9b8';ctx.font='15px Georgia';ctx.textAlign='center';
+ ctx.fillText('coat',182,600);}
+function drawDeskLamp(){
+ ctx.fillStyle='#5a4028';ctx.fillRect(300,500,200,18);ctx.fillRect(312,518,16,120);ctx.fillRect(472,518,16,120);
+ ctx.fillStyle='#e8dcc0';ctx.fillRect(420,478,64,22);
+ ctx.fillStyle='#8a2f2a';ctx.fillRect(318,482,44,18);
+ ctx.fillStyle='#2c2c30';ctx.beginPath();ctx.ellipse(390,492,34,10,0,0,7);ctx.fill();
+ ctx.fillRect(378,452,24,42);
+ if(S.lamp){const f=ctx.createRadialGradient(390,438,2,390,438,44);
+  f.addColorStop(0,'rgba(255,240,190,1)');f.addColorStop(.4,'rgba(255,170,60,.8)');
+  f.addColorStop(1,'rgba(255,140,40,0)');ctx.fillStyle=f;
+  ctx.beginPath();ctx.arc(390,438,44,0,7);ctx.fill();
+  ctx.fillStyle='#fff3c4';ctx.beginPath();ctx.ellipse(390,440,7,14,0,0,7);ctx.fill();}
+ ctx.strokeStyle='rgba(220,230,240,.7)';ctx.lineWidth=2;
+ ctx.beginPath();ctx.moveTo(374,492);ctx.lineTo(380,420);ctx.lineTo(400,420);ctx.lineTo(406,492);ctx.stroke();
+ ctx.fillStyle='#e8d9b8';ctx.font='15px Georgia';ctx.textAlign='center';
+ ctx.fillText(S.lamp?'oil lamp':'oil lamp (unlit)',390,660);}
+function drawCharts(){
+ ctx.fillStyle='#e9dfc6';ctx.fillRect(470,150,170,120);
+ ctx.strokeStyle='#7a5f3d';ctx.lineWidth=4;ctx.strokeRect(470,150,170,120);
+ ctx.fillStyle='#33475e';ctx.font='bold 15px Georgia';ctx.textAlign='center';
+ ctx.fillText('MOON PHASES',555,174);
+ const phases=[.25,.5,1,.75];
+ phases.forEach((p,i)=>{const x=505+i*36,y=216;
+  ctx.fillStyle='#33475e';ctx.beginPath();ctx.arc(x,y,13,0,7);ctx.fill();
+  ctx.fillStyle='#f6e7b8';ctx.beginPath();ctx.arc(x,y,13,-Math.PI/2,Math.PI/2);ctx.fill();
+  if(p<.5){ctx.fillStyle='#33475e';ctx.beginPath();ctx.ellipse(x,y,13*(1-p*2),13,0,0,7);ctx.fill();}
+  if(p>.5&&p<1){ctx.fillStyle='#f6e7b8';ctx.beginPath();ctx.ellipse(x,y,13*(p*2-1),13,0,0,7);ctx.fill();}
+  if(p===1){ctx.fillStyle='#f6e7b8';ctx.beginPath();ctx.arc(x,y,13,0,7);ctx.fill();}});
+ ctx.fillStyle='#5a4632';ctx.font='13px Georgia';
+ ctx.fillText('crescent · half · full · gibbous',555,256);
+ ctx.fillStyle='#e9dfc6';ctx.fillRect(820,470,150,110);
+ ctx.strokeStyle='#7a5f3d';ctx.strokeRect(820,470,150,110);
+ ctx.fillStyle='#33475e';ctx.font='bold 15px Georgia';
+ ctx.fillText('TIDE TABLE',895,494);
+ ctx.font='14px Georgia';ctx.fillStyle='#5a4632';
+ ctx.fillText('low   10:03',895,518);ctx.fillText('high  4:17',895,540);
+ ctx.strokeStyle='#b23a2e';ctx.lineWidth=2;
+ ctx.beginPath();ctx.ellipse(895,534,52,13,0,0,7);ctx.stroke();}
+function drawShelf(){
+ ctx.fillStyle='#4a3520';ctx.fillRect(560,240,230,330);
+ const cols=['#7a3b2e','#2e5a4a','#31456e','#6e5a2e'];
+ const names=['crescent','half','full','gibbous'];
+ for(let s=0;s<3;s++){ctx.fillStyle='#5f452a';ctx.fillRect(568,330+s*100,214,10);}
+ names.forEach((n,i)=>{const x=584+i*50;
+  ctx.fillStyle=cols[i];ctx.fillRect(x,252,38,78);
+  ctx.fillStyle='#f6e7b8';ctx.beginPath();ctx.arc(x+19,282,10,0,7);ctx.fill();
+  if(i===0){ctx.fillStyle=cols[i];ctx.beginPath();ctx.arc(x+25,282,9,0,7);ctx.fill();}
+  ctx.save();ctx.translate(x+19,322);ctx.rotate(-Math.PI/2);
+  ctx.fillStyle='#e8d9b8';ctx.font='12px Georgia';ctx.textAlign='center';
+  ctx.fillText(n,0,4);ctx.restore();});
+ for(let i=0;i<7;i++){ctx.fillStyle=['#5a4632','#46586e','#6e3b4a'][i%3];
+  ctx.fillRect(584+i*28,432,20,68);ctx.fillRect(584+i*28,532,20,68);}
+ ctx.fillStyle=S.compartment?'#191410':'#3d2c1a';ctx.fillRect(640,560,120,60);
+ ctx.strokeStyle='#c8a24a';ctx.lineWidth=2;ctx.strokeRect(640,560,120,60);
+ if(S.compartment&&!S.crank&&!items.find(i=>i.id==='crank')){
+  ctx.fillStyle='#c8a24a';ctx.font='26px Georgia';ctx.textAlign='center';ctx.fillText('⚙',700,600);}
+ ctx.fillStyle='#e8d9b8';ctx.font='15px Georgia';ctx.textAlign='center';
+ ctx.fillText('bookshelf',675,600);}
+function drawWindow(){
+ ctx.fillStyle='#16283e';ctx.fillRect(850,180,200,240);
+ const sky=ctx.createLinearGradient(0,180,0,420);
+ sky.addColorStop(0,'#1c3552');sky.addColorStop(1,'#7d94a8');
+ ctx.fillStyle=sky;ctx.fillRect(858,188,184,224);
+ ctx.fillStyle='#f6e7b8';ctx.beginPath();ctx.arc(990,232,24,0,7);ctx.fill();
+ ctx.fillStyle='#274b63';ctx.fillRect(858,352,184,60);
+ ctx.strokeStyle='rgba(255,255,255,.5)';ctx.lineWidth=2;
+ for(let i=0;i<5;i++){ctx.beginPath();ctx.moveTo(866,366+i*10);
+  ctx.quadraticCurveTo(950,358+i*10,1034,366+i*10);ctx.stroke();}
+ ctx.strokeStyle='#4a3520';ctx.lineWidth=8;ctx.strokeRect(850,180,200,240);
+ ctx.beginPath();ctx.moveTo(950,180);ctx.lineTo(950,420);ctx.stroke();
+ ctx.strokeStyle='#c8b490';ctx.lineWidth=3;
+ const by=S.bucket?300:392;
+ ctx.beginPath();ctx.moveTo(1010,188);ctx.lineTo(1010,by);ctx.stroke();
+ ctx.fillStyle='#8a6a42';ctx.beginPath();
+ ctx.moveTo(982,by);ctx.lineTo(1038,by);ctx.lineTo(1030,by+36);ctx.lineTo(990,by+36);
+ ctx.closePath();ctx.fill();
+ ctx.strokeStyle='#5a4028';ctx.stroke();
+ if(S.bucket&&!S.key){ctx.fillStyle='#ffd76a';ctx.font='22px Georgia';
+  ctx.textAlign='center';ctx.fillText('🗝',1010,by+6);}
+ ctx.fillStyle='#2c2c30';ctx.beginPath();ctx.arc(880,452,16,0,7);ctx.fill();
+ ctx.fillStyle='#c8a24a';ctx.font='18px Georgia';ctx.textAlign='center';
+ ctx.fillText(S.crank?'⚙':'○',880,459);
+ ctx.fillStyle='#e8d9b8';ctx.font='15px Georgia';ctx.fillText('window',950,452);}
+function drawDoor(){
+ ctx.fillStyle=S.door&&S.padlock?'#8fb7c9':'#4a3520';ctx.fillRect(1090,240,150,420);
+ ctx.strokeStyle='#2e2013';ctx.lineWidth=6;ctx.strokeRect(1090,240,150,420);
+ ctx.strokeStyle='rgba(0,0,0,.4)';ctx.lineWidth=3;
+ for(let i=1;i<4;i++){ctx.beginPath();ctx.moveTo(1090+i*38,240);ctx.lineTo(1090+i*38,660);ctx.stroke();}
+ if(!S.padlock){ctx.strokeStyle='#c8ccd2';ctx.lineWidth=6;
+  ctx.beginPath();ctx.arc(1128,420,17,Math.PI,0);ctx.stroke();
+  ctx.fillStyle='#d9a441';rr(1106,420,44,40,6);ctx.fill();
+  ctx.fillStyle='#5a4028';ctx.beginPath();ctx.arc(1128,438,6,0,7);ctx.fill();}
+ else{ctx.fillStyle='#7dffb0';ctx.font='26px Georgia';ctx.textAlign='center';
+  ctx.fillText('🔓',1128,448);}
+ ctx.fillStyle='#1c2026';rr(1172,462,58,104,8);ctx.fill();
+ ctx.fillStyle=S.door?'#123d24':'#3d1212';ctx.fillRect(1180,470,42,24);
+ ctx.fillStyle=S.door?'#7dffb0':'#ff7d6a';ctx.font='bold 16px monospace';ctx.textAlign='center';
+ ctx.fillText(S.door?'417':'---',1201,488);
+ ctx.fillStyle='#aeb6bf';
+ for(let r=0;r<3;r++)for(let c=0;c<3;c++){
+  ctx.beginPath();ctx.arc(1188+c*14,512+r*16,5,0,7);ctx.fill();}
+ ctx.fillStyle='#e8d9b8';ctx.font='15px Georgia';
+ ctx.fillText('door',1165,690);ctx.fillText('keypad',1201,592);}
+function drawInv(){
+ const inv=document.getElementById('inv');inv.innerHTML='';
+ const label=document.createElement('div');label.textContent='INVENTORY';inv.appendChild(label);
+ for(let i=0;i<4;i++){const d=document.createElement('div');d.className='slot';
+  const it=items[i];
+  if(it){d.innerHTML='<div class="ic">'+it.icon+'</div>'+it.label;
+   if(sel===it.id)d.classList.add('sel');
+   d.style.pointerEvents='auto';d.style.cursor='pointer';
+   d.onclick=()=>{sel=sel===it.id?null:it.id;draw();};}
+  inv.appendChild(d);}}
+function draw(){
+ drawRoom();drawCoat();drawDeskLamp();drawCharts();drawShelf();drawWindow();drawDoor();
+ if(won){ctx.fillStyle='rgba(255,214,150,.28)';ctx.fillRect(0,0,W,H);
+  ctx.fillStyle='#fff3c4';ctx.font='bold 54px Georgia';ctx.textAlign='center';
+  ctx.fillText('ESCAPED!',640,400);
+  ctx.font='26px Georgia';ctx.fillStyle='#f3e9d2';
+  ctx.fillText('Time '+fmt(time)+' · all 4 clues found',640,448);}
+ document.getElementById('tm').textContent=fmt(time);
+ document.getElementById('cl').textContent=clues()+' / 4';
+ document.getElementById('lk').textContent=locks();
+ document.getElementById('msg').textContent=time<msgUntil?msg:'';
+ drawInv();}
+function fmt(t){return Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0');}
+reset();
+if(SHOT){
+ if(SHOT==='1'){S.match=true;give('match','🔥','Matches');time=42;
+  show('Matches in the coat pocket!',999);}
+ else if(SHOT==='2'){S.match=true;S.lamp=true;S.moonRead=true;S.tideRead=true;
+  S.books=4;S.compartment=true;S.crank=true;S.bucket=true;S.key=true;
+  give('key','🗝️','Iron key');sel='key';time=186;
+  show('An iron key in the bucket! The keypad still glows red.',999);}
+ else if(SHOT==='3'){S.match=true;S.lamp=true;S.moonRead=true;S.tideRead=true;
+  S.books=4;S.compartment=true;S.crank=true;S.bucket=true;S.key=true;
+  S.padlock=true;S.door=true;S.code='417';won=true;time=254;
+  show('You step out into the dawn. The lamp is safe!',999);}
+ draw();
+}else{let last=performance.now();
+ function frame(now){const dt=Math.min(.05,(now-last)/1000);last=now;
+  if(!won)time+=dt;draw();requestAnimationFrame(frame);}
+ requestAnimationFrame(frame);}
+</script></body></html>
