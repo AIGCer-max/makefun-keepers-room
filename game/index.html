@@ -29,7 +29,7 @@ canvas{display:block;cursor:pointer}
 <script>
 "use strict";
 // The Keeper's Room: original one-room escape game, four-step puzzle chain.
-// Matches -> lamp -> moon books -> crank bucket key -> tide keypad -> door.
+// Puzzle chain: matches -> lamp -> moon books -> crank bucket key -> tide keypad -> door.
 const cv=document.getElementById('cv'),ctx=cv.getContext('2d');
 const W=1280,H=860;
 const SHOT=new URLSearchParams(location.search).get('shot')||'';
